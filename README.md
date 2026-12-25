@@ -25,7 +25,7 @@ session continue to use the physical console.
 - YAML-based configuration
 - Windows Service for automatic trigger detection
 - Event log integration
-- Serilog logging with file rotation (30 days)
+- Per-run log files, kept for 30 days
 - Dual architecture support (x64 and ARM64)
 - Code signing support
 
@@ -45,12 +45,13 @@ C:\ProgramData\ManagedState\
 ├── share\                  # Shared data directory
 ├── triggers\               # Trigger files; the only folder users may create files in
 ├── Config.yaml             # Legacy configuration file
-└── logs\                   # Log files
-    └── startset.log
+└── logs\                   # Log files, one folder per run
+    └── YYYY-MM-DD\HHMM-<run type>\startset.log
 
 C:\Program Files\StartSet\
-├── managedstatekeeper.exe  # CLI / execution engine
-└── StartSetService.exe     # Windows Service
+├── managedstatekeeper.exe    # CLI / execution engine
+├── StartSetService.exe       # Windows Service
+└── Managed State Keeper.exe  # GUI
 ```
 
 ## Installation
@@ -60,7 +61,7 @@ C:\Program Files\StartSet\
 1. Copy `managedstatekeeper.exe` and `StartSetService.exe` to `C:\Program Files\StartSet\`
 2. Register the Windows Service:
    ```powershell
-   sc.exe create StartSet binPath="C:\Program Files\StartSet\StartSetService.exe" start=auto
+   sc.exe create StartSet binPath= "C:\Program Files\StartSet\StartSetService.exe" start= auto
    sc.exe description StartSet "StartSet - Script automation at boot, login, and on-demand"
    sc.exe start StartSet
    ```
@@ -236,6 +237,7 @@ New-Item -ItemType File 'C:\ProgramData\ManagedState\triggers\.startset.ondemand
 - .NET 10 SDK
 - Windows SDK (for code signing)
 - Code signing certificate (for production builds)
+- `cimipkg` from [cimian-pkg](https://github.com/windowsadmins/cimian-pkg) on `PATH` (for packages)
 
 ### Build Commands
 
@@ -244,7 +246,7 @@ New-Item -ItemType File 'C:\ProgramData\ManagedState\triggers\.startset.ondemand
 .\build.ps1
 
 # Development build (unsigned)
-.\build.ps1 -AllowUnsigned
+.\build.ps1 -NoSign
 
 # Build specific architecture
 .\build.ps1 -Architecture x64
@@ -259,13 +261,14 @@ New-Item -ItemType File 'C:\ProgramData\ManagedState\triggers\.startset.ondemand
 ## Project Structure
 
 ```
-packages/StartSet/
+startset/
 ├── src/
-│   ├── StartSet.Core/          # Models, enums, constants
-│   ├── StartSet.Infrastructure/ # Logging, config, network, validation
-│   ├── StartSet.Engine/         # Script execution engine
-│   ├── StartSet.CLI/            # Command-line interface
-│   └── StartSet.Service/        # Windows Service
+│   ├── App/                     # GUI (Managed State Keeper)
+│   ├── Core/                    # Models, enums, constants
+│   ├── Infrastructure/          # Logging, config, network, validation
+│   ├── Engine/                  # Script execution engine
+│   ├── CLI/                     # Command-line interface
+│   └── Service/                 # Windows Service
 ├── build.ps1                    # Build script
 ├── Directory.Build.props        # Shared build properties
 └── StartSet.sln                 # Solution file
