@@ -68,11 +68,9 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          # Pinned release and the SHA-256 of its x64 zip; change both together. Move to the
-          # first cimian-pkg release after this one in January 2027: this one does not stamp
-          # the Arm64 platform on arm64 MSIs.
-          CIMIPKG_TAG: v2026.10.16.0732
-          CIMIPKG_SHA256: 846be2d817c77cc2e95ba9ad0385415416f3244180e7bb83523108ae331a40ce
+          # Pinned release and the SHA-256 of its x64 zip; change both together.
+          CIMIPKG_TAG: v2026.12.24.2104
+          CIMIPKG_SHA256: 52c3303022f6ad80257d8c2149a6c7518ef7509c8e41451ecc275c4677302983
         run: |
           New-Item -ItemType Directory -Path tools -Force | Out-Null
           gh release download $env:CIMIPKG_TAG --repo windowsadmins/cimian-pkg --pattern cimipkg-win-x64.zip --dir tools
