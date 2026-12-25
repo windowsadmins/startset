@@ -1,4 +1,6 @@
 using System.CommandLine;
+using StartSet.Core.Enums;
+using StartSet.Engine.Native;
 using StartSet.Infrastructure.Configuration;
 using StartSet.Infrastructure.Logging;
 using StartSet.Infrastructure.Tracking;
@@ -14,11 +16,11 @@ public static class OverrideCommand
 {
     public static Command CreateAdd(PreferencesService preferencesService)
     {
-        var command = new Command("add-override", "Add one or more scripts to the override list (force re-run)");
+        var command = new Command("add-override", "Add scripts to the override list: each runs once more");
 
         var scriptArgument = new Argument<string[]>(
             name: "scripts",
-            description: "One or more script paths or filenames to add to override list")
+            description: @"Script names (login-once) or paths such as login-privileged-once\setup.ps1")
         { Arity = ArgumentArity.OneOrMore };
 
         command.AddArgument(scriptArgument);
@@ -27,23 +29,17 @@ public static class OverrideCommand
         {
             var prefs = preferencesService.Preferences;
             var added = new List<string>();
-            var skipped = new List<string>();
 
             foreach (var script in scripts)
             {
-                var scriptKey = NormalizeScriptKey(script);
+                var scriptKey = OverrideEntry.KeyOf(script);
                 if (string.IsNullOrWhiteSpace(scriptKey))
                     continue;
 
-                if (prefs.Overrides.Contains(scriptKey, StringComparer.OrdinalIgnoreCase))
-                {
-                    skipped.Add(scriptKey);
-                }
-                else
-                {
-                    prefs.Overrides.Add(scriptKey);
-                    added.Add(scriptKey);
-                }
+                // Adding again moves the time on, so the script runs once more.
+                prefs.Overrides.RemoveAll(o => string.Equals(OverrideEntry.KeyOf(o), scriptKey, StringComparison.OrdinalIgnoreCase));
+                prefs.Overrides.Add(OverrideEntry.Stamp(scriptKey, DateTimeOffset.UtcNow));
+                added.Add(scriptKey);
             }
 
             if (added.Count > 0)
@@ -66,12 +62,7 @@ public static class OverrideCommand
                 }
             }
 
-            foreach (var script in skipped)
-            {
-                Console.WriteLine($"Script already in overrides: {script}");
-            }
-
-            if (added.Count == 0 && skipped.Count == 0)
+            if (added.Count == 0)
             {
                 Console.WriteLine("No valid scripts provided.");
                 Environment.ExitCode = 1;
@@ -110,16 +101,13 @@ public static class OverrideCommand
 
             foreach (var script in scripts)
             {
-                var scriptKey = NormalizeScriptKey(script);
+                var scriptKey = OverrideEntry.KeyOf(script);
                 if (string.IsNullOrWhiteSpace(scriptKey))
                     continue;
 
-                var existingScript = prefs.Overrides.FirstOrDefault(s =>
-                    string.Equals(s, scriptKey, StringComparison.OrdinalIgnoreCase));
-
-                if (existingScript != null)
+                if (prefs.Overrides.RemoveAll(o =>
+                        string.Equals(OverrideEntry.KeyOf(o), scriptKey, StringComparison.OrdinalIgnoreCase)) > 0)
                 {
-                    prefs.Overrides.Remove(existingScript);
                     removed.Add(scriptKey);
                 }
                 else
@@ -132,8 +120,20 @@ public static class OverrideCommand
                 {
                     try
                     {
-                        var tracker = new RunOnceTracker(username);
-                        if (tracker.ClearExecution(scriptKey))
+                        var accounts = string.IsNullOrWhiteSpace(username)
+                            ? [null]
+                            : SessionIdentity.ForAccount(username).Cast<UserIdentity?>().ToList();
+                        if (accounts.Count == 0)
+                        {
+                            Console.Error.WriteLine($"Warning: no account on this machine matches {username}; only records kept under that name are cleared");
+                            accounts = [new UserIdentity(null, [username!])];
+                        }
+
+                        var cleared = false;
+                        foreach (var account in accounts)
+                            cleared |= ClearRunOnce(scriptKey, account);
+
+                        if (cleared)
                         {
                             Console.WriteLine($"Cleared run-once tracking for: {scriptKey}");
                             StartSetLogger.Information("Cleared run-once tracking for: {Script}", scriptKey);
@@ -206,11 +206,26 @@ public static class OverrideCommand
     }
 
     /// <summary>
-    /// Normalizes a script path to just the filename for matching.
+    /// Clears one script's run-once record: an account's login-once and
+    /// login-privileged-once records, or with no account the machine's.
     /// </summary>
-    private static string NormalizeScriptKey(string script)
+    internal static bool ClearRunOnce(string scriptKey, UserIdentity? user, string? directory = null)
     {
-        // Use just the filename for matching (consistent with RunOnceTracker)
-        return Path.GetFileName(script.Trim()).ToLowerInvariant();
+        if (user is null)
+        {
+            var path = Core.Constants.Paths.GetRunOnceFilePath();
+            if (directory is not null)
+                path = Path.Combine(directory, Path.GetFileName(path));
+            return new RunOnceTracker(path, isCustomPath: true).ClearExecution(scriptKey);
+        }
+
+        PayloadType[] types = scriptKey.Contains('\\')
+            ? [PayloadType.LoginPrivilegedOnce]
+            : [PayloadType.LoginOnce, PayloadType.LoginPrivilegedOnce];
+
+        var cleared = false;
+        foreach (var type in types)
+            cleared |= RunOnceTracker.For(type, user, directory).ClearExecution(scriptKey);
+        return cleared;
     }
 }

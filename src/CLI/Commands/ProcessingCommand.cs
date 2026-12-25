@@ -2,6 +2,7 @@ using System.CommandLine;
 using StartSet.Core.Constants;
 using StartSet.Core.Enums;
 using StartSet.Engine;
+using StartSet.Engine.Native;
 using StartSet.Infrastructure.Configuration;
 using StartSet.Infrastructure.Logging;
 
@@ -44,6 +45,13 @@ public static class ProcessingCommand
             }
 
             StartSetLogger.Information("Processing payload type: {Type}", payloadType);
+
+            if (payloadType == PayloadType.OnDemandPrivileged && !ShellReadiness.SomeoneAtConsole())
+            {
+                Console.Error.WriteLine("Nobody is signed in at the console, so on-demand-privileged scripts were not run.");
+                Environment.ExitCode = 1;
+                return;
+            }
 
             var engine = new ExecutionEngine(preferencesService);
             var results = await engine.ExecuteAsync(

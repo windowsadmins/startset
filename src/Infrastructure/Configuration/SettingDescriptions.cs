@@ -28,7 +28,7 @@ public static class SettingDescriptions
         ["AllowedExtensions"] = new(Execution, "Allowed file types", "Extensions StartSet runs. One per line."),
         ["ChecksumValidation"] = new(Execution, "Require checksums", "Runs only payloads whose checksum is recorded."),
         ["ParallelExecution"] = new(Execution, "Parallel execution", "Not implemented yet: payloads still run one at a time."),
-        ["Overrides"] = new(Execution, "Run-once overrides", "Run-once payloads to run again. One file name per line."),
+        ["Overrides"] = new(Execution, "Run-once overrides", "Run-once payloads to run once more. One name per line, login-privileged-once\\name for that folder."),
         ["ManifestSigningKey"] = new(Security, "Script signing key", "Ed25519 public key. When set, only scripts signed with the matching private key run. Set by policy only."),
 
         ["LoginScriptTimeout"] = new(Login, "Login payload timeout", "Longest one payload in a user's session may run.", "seconds"),

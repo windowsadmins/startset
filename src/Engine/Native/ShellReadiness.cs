@@ -118,6 +118,10 @@ public static class ShellReadiness
         return null;
     }
 
+    /// <summary>Whether someone is signed in at the physical console, locked or not.</summary>
+    public static bool SomeoneAtConsole() =>
+        GetActiveConsoleSessionId() is >= 0 and var session && !string.IsNullOrWhiteSpace(GetSessionUserName(session));
+
     /// <summary>
     /// The session currently attached to the console, or -1 when none is.
     /// Remote Desktop sessions have their own IDs and must be selected explicitly.

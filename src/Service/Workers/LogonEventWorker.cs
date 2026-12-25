@@ -18,6 +18,7 @@ public class LogonEventWorker : BackgroundService
 {
     private readonly PreferencesService _preferencesService;
     private EventLogWatcher? _watcher;
+    private CancellationToken _stopping;
 
     // Windows Security Event IDs
     private const int EventIdLogon = 4624;           // Successful logon
@@ -34,7 +35,9 @@ public class LogonEventWorker : BackgroundService
 
         try
         {
+            _stopping = stoppingToken;
             SetupEventLogWatcher();
+            SetupSignOutWatcher();
 
             // A logon that happened before the watcher existed is never delivered.
             await RunForAlreadySignedInUserAsync(stoppingToken);
@@ -231,6 +234,103 @@ public class LogonEventWorker : BackgroundService
         catch (Exception ex)
         {
             StartSetLogger.Error(ex, "Error running login payloads");
+        }
+    }
+
+    /// <summary>Whether login-window scripts run after a sign-out.</summary>
+    internal static bool LoginWindowAfterSignOut(bool signedIn, bool shuttingDown) => !signedIn && !shuttingDown;
+
+    private EventLogWatcher? _signOutWatcher;
+    private int _awaitingLoginWindow;
+
+    private void SetupSignOutWatcher()
+    {
+        try
+        {
+            // 4647: a user-initiated sign-out, written while the session is still there.
+            _signOutWatcher = new EventLogWatcher(new EventLogQuery("Security", PathType.LogName, "*[System[EventID=4647]]"));
+            _signOutWatcher.EventRecordWritten += OnSignOutEvent;
+            _signOutWatcher.Enabled = true;
+        }
+        catch (Exception ex)
+        {
+            StartSetLogger.Warning("Cannot watch for sign-outs, so login-window scripts run only at start-up: {Error}", ex.Message);
+        }
+    }
+
+    /// <summary>Runs the login-window scripts once a console sign-out reaches the sign-in screen.</summary>
+    private async void OnSignOutEvent(object? sender, EventRecordWrittenEventArgs e)
+    {
+        // With nobody at the console the sign-in screen was already up.
+        if (e.EventRecord == null || !ShellReadiness.SomeoneAtConsole())
+            return;
+        if (Interlocked.Exchange(ref _awaitingLoginWindow, 1) != 0)
+            return;
+
+        try
+        {
+            // Another session signing out leaves the console user there, and this gives up.
+            for (var i = 0; i < 24; i++)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), _stopping);
+                if (!ShellReadiness.SomeoneAtConsole())
+                    break;
+            }
+
+            if (!LoginWindowAfterSignOut(ShellReadiness.SomeoneAtConsole(), ShutdownUnderway()))
+                return;
+
+            _preferencesService.Reload();
+            using var session = new SessionLogger();
+            session.StartSession("login-window");
+            StartSetLogger.SetSessionLogger(session);
+            try
+            {
+                var results = await new ExecutionEngine(_preferencesService).ExecuteAsync(
+                    [PayloadType.LoginWindow], waitForNetwork: false, cancellationToken: _stopping);
+                session.EndSession(
+                    results.Any(r => r.Status == ExecutionStatus.Failed) ? "completed_with_errors" : "completed",
+                    new SessionSummary
+                    {
+                        TotalScripts = results.Count,
+                        Succeeded = results.Count(r => r.Status == ExecutionStatus.Success),
+                        Failed = results.Count(r => r.Status == ExecutionStatus.Failed),
+                        Skipped = results.Count(r => r.Status == ExecutionStatus.Skipped),
+                        ScriptsHandled = results.Select(r => r.Script.FileName).ToList()
+                    });
+            }
+            finally
+            {
+                StartSetLogger.SetSessionLogger(null);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Service is stopping.
+        }
+        catch (Exception ex)
+        {
+            StartSetLogger.Error(ex, "Error running login-window scripts after a sign-out");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _awaitingLoginWindow, 0);
+        }
+    }
+
+    /// <summary>Whether a shutdown or restart was asked for in the last few minutes (event 1074).</summary>
+    private static bool ShutdownUnderway()
+    {
+        try
+        {
+            using var reader = new EventLogReader(new EventLogQuery("System", PathType.LogName,
+                "*[System[Provider[@Name='User32'] and EventID=1074 and TimeCreated[timediff(@SystemTime) <= 180000]]]"));
+            using var record = reader.ReadEvent();
+            return record is not null;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -431,6 +531,7 @@ public class LogonEventWorker : BackgroundService
             _watcher.Enabled = false;
             _watcher.Dispose();
         }
+        _signOutWatcher?.Dispose();
         base.Dispose();
     }
 }

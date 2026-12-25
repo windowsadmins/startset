@@ -6,7 +6,7 @@
 
 StartSet provides a robust framework for running scripts at various points during the Windows lifecycle:
 
-- **Boot scripts**: Run at system startup (before user login)
+- **Boot scripts**: Run when the service starts, normally at system startup
 - **Login scripts**: Run when users log in (user or privileged context)
 - **On-demand scripts**: Run when triggered manually or via trigger files
 
@@ -19,7 +19,7 @@ session continue to use the physical console.
 ## Features
 
 - Full parity with macadmins/outset functionality
-- Run-once tracking with checksum validation
+- Run-once tracking, and checksum validation of payloads
 - Network connectivity wait before boot scripts
 - PowerShell, batch, executable, and package (MSI/MSIX) support
 - YAML-based configuration
@@ -33,15 +33,15 @@ session continue to use the physical console.
 
 ```
 C:\ProgramData\ManagedState\
-├── boot-once\              # Scripts run once at boot (deleted after)
+├── boot-once\              # Scripts run at boot, then deleted
 ├── boot-every\             # Scripts run every boot
-├── login-window\           # Scripts run at login window (before auth)
+├── login-window\           # Scripts run at the sign-in screen
 ├── login-once\             # Scripts run once per user at login
 ├── login-every\            # Scripts run every login
 ├── login-privileged-once\  # Elevated scripts run once per user
 ├── login-privileged-every\ # Elevated scripts run every login
-├── on-demand\              # User-context on-demand scripts
-├── on-demand-privileged\   # Elevated on-demand scripts
+├── on-demand\              # User-context on-demand scripts, deleted once run
+├── on-demand-privileged\   # Elevated on-demand scripts, deleted once run
 ├── share\                  # Shared data directory
 ├── triggers\               # Trigger files; the only folder users may create files in
 ├── Config.yaml             # Legacy configuration file
@@ -52,6 +52,30 @@ C:\Program Files\StartSet\
 ├── managedstatekeeper.exe    # CLI / execution engine
 ├── StartSetService.exe       # Windows Service
 └── Managed State Keeper.exe  # GUI
+```
+
+## When each folder runs
+
+The folders behave as they do in outset.
+
+| Folder | Runs | As | How often |
+|---|---|---|---|
+| `boot-once` | when the service starts | SYSTEM | once: the file is deleted after it runs, whether or not it succeeded |
+| `boot-every` | when the service starts | SYSTEM | every time |
+| `login-window` | at the sign-in screen: at start-up with nobody signed in, and after a console sign-out | SYSTEM | every time |
+| `login-once` | at sign-in | the user | once per user |
+| `login-every` | at sign-in | the user | every time |
+| `login-privileged-once` | at sign-in | SYSTEM | once per user |
+| `login-privileged-every` | at sign-in | SYSTEM | every time |
+| `on-demand` | when triggered | the user | the file is deleted after it runs |
+| `on-demand-privileged` | when triggered and someone is signed in at the console | SYSTEM | the file is deleted after it runs |
+
+A `login-once` or `login-privileged-once` script counts as run once it succeeds; one that fails runs again at the next sign-in. The record is kept by file name, so changing a script's content does not run it again: rename it, or use an override. `ignored_users` applies to the four login folders.
+
+An override runs a recorded script once more. `add-override setup.ps1` means `login-once` (or `boot-once`); name the folder for the privileged one:
+
+```powershell
+managedstatekeeper add-override login-privileged-once\setup.ps1
 ```
 
 ## Installation
@@ -102,9 +126,9 @@ managedstatekeeper add-ignored-user bob jane
 managedstatekeeper remove-ignored-user bob
 managedstatekeeper list-ignored-users
 
-# Manage script overrides (force re-run of run-once scripts)
+# Manage script overrides (run a run-once script once more)
 managedstatekeeper add-override myscript.ps1
-managedstatekeeper remove-override myscript.ps1 --clear-runonce
+managedstatekeeper remove-override myscript.ps1 --clear-runonce --user jsmith
 managedstatekeeper list-overrides
 
 # Compute checksums (matching outset)
@@ -222,9 +246,11 @@ Create one of these files to run payloads now. The service watches `C:\ProgramDa
 
 - `.startset.ondemand` - Triggers on-demand scripts
 - `.startset.login` - Runs the login scripts now, in the signed-in user's session
-- `.startset.ondemand-privileged` - Triggers privileged on-demand scripts
+- `.startset.ondemand-privileged` - Triggers privileged on-demand scripts; with nobody signed in at the console, the file is kept until someone is
 - `.startset.login-privileged` - Runs the login-privileged scripts now, as SYSTEM; the once-per-user ones only when someone is signed in at the console
 - `.startset.cleanup` - Triggers cleanup of trigger files
+
+A triggered run of the login folders skips a console user listed in `ignored_users`.
 
 The first two are honoured in either folder. The others run payloads as SYSTEM, so they are honoured only in the data root, which only administrators can write. One left in `triggers` is deleted and logged.
 

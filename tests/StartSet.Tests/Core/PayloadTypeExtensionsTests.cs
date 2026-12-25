@@ -88,16 +88,10 @@ public class PayloadTypeExtensionsTests
     // ──────────────── DeleteAfterExecution ────────────────
 
     [Fact]
-    public void DeleteAfterExecution_OnlyBootOnce()
+    public void DeleteAfterExecution_BootOnceAndOnDemand()
     {
-        PayloadType.BootOnce.DeleteAfterExecution().Should().BeTrue();
-
-        // All other types should return false
-        foreach (var value in Enum.GetValues<PayloadType>())
-        {
-            if (value != PayloadType.BootOnce)
-                value.DeleteAfterExecution().Should().BeFalse($"PayloadType.{value} should not delete after execution");
-        }
+        Enum.GetValues<PayloadType>().Where(p => p.DeleteAfterExecution()).Should().BeEquivalentTo(
+            [PayloadType.BootOnce, PayloadType.OnDemand, PayloadType.OnDemandPrivileged]);
     }
 
     // ──────────────── Consistency checks ────────────────

@@ -1,6 +1,7 @@
 using System.CommandLine;
 using StartSet.Core.Enums;
 using StartSet.Engine;
+using StartSet.Engine.Native;
 using StartSet.Infrastructure.Configuration;
 using StartSet.Infrastructure.Logging;
 
@@ -25,6 +26,13 @@ public static class OnDemandCommand
         {
             var payloadType = privileged ? PayloadType.OnDemandPrivileged : PayloadType.OnDemand;
             StartSetLogger.Information("Starting on-demand script execution (privileged: {Privileged})", privileged);
+
+            if (privileged && !ShellReadiness.SomeoneAtConsole())
+            {
+                Console.Error.WriteLine("Nobody is signed in at the console, so on-demand-privileged scripts were not run.");
+                Environment.ExitCode = 1;
+                return;
+            }
 
             var engine = new ExecutionEngine(preferencesService);
             var results = await engine.ExecuteAsync(
