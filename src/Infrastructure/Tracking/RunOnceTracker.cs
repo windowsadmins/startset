@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using StartSet.Core.Constants;
+using StartSet.Core.Enums;
 using StartSet.Core.Models;
 using StartSet.Infrastructure.Logging;
 
@@ -22,6 +23,56 @@ public class RunOnceTracker
     private readonly string _filePath;
     private RunOnceData _data;
     private readonly object _lock = new();
+
+    // Records written under earlier keys: read, and cleared, but never added to.
+    private readonly List<(RunOnceTracker Tracker, string? PayloadType)> _earlier = [];
+
+    /// <summary>
+    /// The tracker for one payload type and account.
+    /// </summary>
+    /// <remarks>
+    /// A per-user record is keyed by the account's SID, or by its short name when no SID
+    /// could be read. Records kept under any name the account is known by, and
+    /// login-privileged-once records kept for the whole machine, still count.
+    /// </remarks>
+    /// <param name="payloadType">A run-once payload type.</param>
+    /// <param name="user">The account, or null to track for the machine.</param>
+    /// <param name="directory">Overrides the folder the records are in; tests use it.</param>
+    public static RunOnceTracker For(PayloadType payloadType, UserIdentity? user, string? directory = null)
+    {
+        string PathOf(string? key)
+        {
+            var path = Paths.GetRunOnceFilePath(key);
+            return directory is null ? path : Path.Combine(directory, Path.GetFileName(path));
+        }
+
+        var perUser = payloadType is PayloadType.LoginOnce or PayloadType.LoginPrivilegedOnce;
+        var names = (user?.Names ?? [])
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .Select(n => n.Trim())
+            .SelectMany(n => new[] { n, n[(n.LastIndexOf('\\') + 1)..] })
+            .Where(n => n.Length > 0 && n.IndexOfAny(Path.GetInvalidFileNameChars()) < 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var key = !string.IsNullOrWhiteSpace(user?.Sid)
+            ? user.Sid
+            : (names.FirstOrDefault(n => !n.Contains('@')) ?? names.FirstOrDefault())?.ToLowerInvariant();
+
+        if (!perUser || key is null)
+            return new RunOnceTracker(PathOf(null), isCustomPath: true);
+
+        // Kept apart from login-once so a script of the same name in both is two records.
+        var prefix = payloadType == PayloadType.LoginPrivilegedOnce ? "privileged-" : "";
+        var tracker = new RunOnceTracker(PathOf(prefix + key), isCustomPath: true);
+
+        foreach (var name in names.Where(n => !string.Equals(n, key, StringComparison.OrdinalIgnoreCase)))
+            tracker._earlier.Add((new RunOnceTracker(PathOf(prefix + name), isCustomPath: true), null));
+
+        if (payloadType == PayloadType.LoginPrivilegedOnce)
+            tracker._earlier.Add((new RunOnceTracker(PathOf(null), isCustomPath: true), payloadType.ToString()));
+
+        return tracker;
+    }
 
     /// <summary>
     /// Creates a run-once tracker for the specified user.
@@ -57,7 +108,12 @@ public class RunOnceTracker
         {
             var key = GetKey(scriptPath);
             if (!_data.Entries.TryGetValue(key, out var entry))
-                return false;
+            {
+                return _earlier.Any(e => e.Tracker._data.Entries.TryGetValue(key, out var old) &&
+                    old.Success &&
+                    (e.PayloadType is null || old.PayloadType == e.PayloadType) &&
+                    (currentChecksum == null || string.Equals(old.Checksum, currentChecksum, StringComparison.OrdinalIgnoreCase)));
+            }
 
             // If checksum provided, verify script hasn't changed
             if (currentChecksum != null && !string.Equals(entry.Checksum, currentChecksum, StringComparison.OrdinalIgnoreCase))
@@ -130,13 +186,20 @@ public class RunOnceTracker
         lock (_lock)
         {
             var key = GetKey(scriptPath);
+            var cleared = false;
+            foreach (var (tracker, payloadType) in _earlier)
+            {
+                if (tracker._data.Entries.TryGetValue(key, out var old) && (payloadType is null || old.PayloadType == payloadType))
+                    cleared |= tracker.ClearExecution(scriptPath);
+            }
+
             if (_data.Entries.Remove(key))
             {
                 _data.LastModified = DateTimeOffset.UtcNow;
                 SaveData();
-                return true;
+                cleared = true;
             }
-            return false;
+            return cleared;
         }
     }
 

@@ -1,6 +1,7 @@
 using System.CommandLine;
 using StartSet.Core.Enums;
 using StartSet.Engine;
+using StartSet.Engine.Native;
 using StartSet.Infrastructure.Configuration;
 using StartSet.Infrastructure.Logging;
 
@@ -30,7 +31,8 @@ public static class LoginPrivilegedCommand
             var results = await engine.ExecuteAsync(
                 [PayloadType.LoginPrivilegedOnce, PayloadType.LoginPrivilegedEvery],
                 username: user,
-                waitForNetwork: false);
+                waitForNetwork: false,
+                user: SessionIdentity.ForCommandLine(username));
 
             var failed = results.Count(r => r.Status is ExecutionStatus.Failed or ExecutionStatus.SignatureRejected);
             Environment.ExitCode = failed > 0 ? 1 : 0;

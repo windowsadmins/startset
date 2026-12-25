@@ -76,6 +76,33 @@ public static class LogonSessions
         }
     }
 
+    /// <summary>
+    /// The UPN LSA holds for the logon session <paramref name="logonId"/>, or null. LSA
+    /// answers from the logon session itself, so this needs no domain controller.
+    /// </summary>
+    internal static string? GetUpnOfLogon(ulong logonId)
+    {
+        var luid = new Luid { LowPart = (uint)(logonId & 0xFFFFFFFF), HighPart = (int)(logonId >> 32) };
+        var data = IntPtr.Zero;
+        try
+        {
+            if (LsaGetLogonSessionData(ref luid, out data) != 0 || data == IntPtr.Zero) return null;
+            var upn = Marshal.PtrToStructure<SecurityLogonSessionData>(data).Upn;
+            return upn.Buffer == IntPtr.Zero ? null : Marshal.PtrToStringUni(upn.Buffer, upn.Length / 2);
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (data != IntPtr.Zero)
+            {
+                try { LsaFreeReturnBuffer(data); } catch { }
+            }
+        }
+    }
+
     private const uint StatusNoSuchLogonSession = 0xC000005F;
     private const int WtsSessionInfo = 24;
 
@@ -105,6 +132,11 @@ public static class LogonSessions
         public LsaUnicodeString AuthenticationPackage;
         public uint LogonType;
         public uint Session;
+        public IntPtr Sid;
+        public long LogonTime;
+        public LsaUnicodeString LogonServer;
+        public LsaUnicodeString DnsDomainName;
+        public LsaUnicodeString Upn;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

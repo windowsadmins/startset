@@ -28,6 +28,7 @@ public class ExecutionEngine
     private readonly NetworkMonitor _networkMonitor;
     private readonly List<IScriptProcessor> _processors;
     private readonly string? _payloadRoot;
+    private readonly string? _runOnceDirectory;
 
     /// <param name="payloadRoot">
     /// Overrides the root the payload directories are read from. Null -- the
@@ -50,8 +51,10 @@ public class ExecutionEngine
     public ExecutionEngine(
         PreferencesService preferencesService,
         string? payloadRoot = null,
-        Func<string, TrustResult>? payloadTrust = null)
+        Func<string, TrustResult>? payloadTrust = null,
+        string? runOnceDirectory = null)
     {
+        _runOnceDirectory = runOnceDirectory;
         _preferencesService = preferencesService;
         _payloadRoot = payloadRoot;
         _checksumService = new ChecksumService();
@@ -81,11 +84,12 @@ public class ExecutionEngine
     /// Executes all scripts for the specified payload types.
     /// </summary>
     /// <param name="payloadTypes">Payload types to execute</param>
-    /// <param name="username">Username for run-once tracking (null for system)</param>
+    /// <param name="username">The signing-in user, checked against ignored_users; null skips that check.</param>
     /// <param name="waitForNetwork">Whether to wait for network connectivity</param>
     /// <param name="cancellationToken">Cancellation token</param>
     /// <param name="sessionId">Desktop session that triggered this batch; null selects the console.</param>
     /// <param name="sessionUserName">The name the desktop session reports for the same user, when it can differ from <paramref name="username"/>.</param>
+    /// <param name="user">The same account with its SID and other names; keys the run-once records.</param>
     /// <returns>List of execution results</returns>
     public async Task<List<ExecutionResult>> ExecuteAsync(
         PayloadType[] payloadTypes,
@@ -93,13 +97,18 @@ public class ExecutionEngine
         bool? waitForNetwork = null,
         CancellationToken cancellationToken = default,
         int? sessionId = null,
-        string? sessionUserName = null)
+        string? sessionUserName = null,
+        UserIdentity? user = null)
     {
         var results = new List<ExecutionResult>();
         var prefs = _preferencesService.Preferences;
 
+        var names = new[] { username, sessionUserName }.Concat(user?.Names ?? [])
+            .Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n!).ToArray();
+        var identity = names.Length == 0 && user?.Sid is null ? null : new UserIdentity(user?.Sid, names);
+
         // Check if user is in ignored list (for user-context payload types)
-        if (!string.IsNullOrEmpty(username) && IsUserIgnored(prefs, username, sessionUserName))
+        if (!string.IsNullOrEmpty(username) && IsUserIgnored(prefs, names))
         {
             StartSetLogger.Information("User {Username} is in ignored_users list, skipping execution", username);
             return results;
@@ -133,7 +142,7 @@ public class ExecutionEngine
             if (cancellationToken.IsCancellationRequested)
                 break;
 
-            var payloadResults = await ExecutePayloadTypeAsync(payloadType, username, cancellationToken, sessionId);
+            var payloadResults = await ExecutePayloadTypeAsync(payloadType, identity, cancellationToken, sessionId);
             results.AddRange(payloadResults);
         }
 
@@ -182,7 +191,7 @@ public class ExecutionEngine
     /// </summary>
     private async Task<List<ExecutionResult>> ExecutePayloadTypeAsync(
         PayloadType payloadType,
-        string? username,
+        UserIdentity? user,
         CancellationToken cancellationToken,
         int? targetSessionId)
     {
@@ -210,7 +219,7 @@ public class ExecutionEngine
 
         // Get run-once tracker
         var runOnceTracker = payloadType.IsRunOnce()
-            ? new RunOnceTracker(payloadType.IsUserContext() ? username : null)
+            ? RunOnceTracker.For(payloadType, user, _runOnceDirectory)
             : null;
 
         // Filter already-executed scripts (respecting overrides)

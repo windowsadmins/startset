@@ -1,7 +1,9 @@
 using Microsoft.Extensions.Hosting;
 using StartSet.Core.Constants;
 using StartSet.Core.Enums;
+using StartSet.Core.Models;
 using StartSet.Engine;
+using StartSet.Engine.Native;
 using StartSet.Infrastructure.Configuration;
 using StartSet.Infrastructure.Logging;
 using StartSet.Infrastructure.Security;
@@ -122,8 +124,7 @@ public class TriggerWatcherWorker : BackgroundService
 
         try
         {
-            var engine = new ExecutionEngine(_preferencesService);
-            var results = await engine.ExecuteAsync(payloadTypes);
+            var results = await RunTriggeredAsync(payloadTypes);
 
             session.EndSession(
                 results.Any(r => r.Status == ExecutionStatus.Failed) ? "completed_with_errors" : "completed",
@@ -155,6 +156,22 @@ public class TriggerWatcherWorker : BackgroundService
         }
     }
 
+    /// <summary>
+    /// Runs triggered payloads, keeping run-once records for whoever is at the console.
+    /// A trigger names no user, so ignored_users does not apply.
+    /// </summary>
+    private Task<List<ExecutionResult>> RunTriggeredAsync(PayloadType[] payloadTypes, CancellationToken cancellationToken = default)
+    {
+        var user = SessionIdentity.OfSession(ShellReadiness.GetActiveConsoleSessionId());
+
+        // Once per user needs a user: with nobody signed in these wait for the sign-in.
+        if (user is null)
+            payloadTypes = payloadTypes.Where(t => t != PayloadType.LoginPrivilegedOnce).ToArray();
+
+        var engine = new ExecutionEngine(_preferencesService);
+        return engine.ExecuteAsync(payloadTypes, cancellationToken: cancellationToken, user: user);
+    }
+
     private async Task ProcessExistingTriggerFilesAsync(CancellationToken stoppingToken)
     {
         var triggerFiles = new[]
@@ -184,8 +201,7 @@ public class TriggerWatcherWorker : BackgroundService
                 }
                 else if (payloadTypes.Length > 0)
                 {
-                    var engine = new ExecutionEngine(_preferencesService);
-                    await engine.ExecuteAsync(payloadTypes, cancellationToken: stoppingToken);
+                    await RunTriggeredAsync(payloadTypes, stoppingToken);
                 }
 
                 try { File.Delete(path); } catch { }

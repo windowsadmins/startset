@@ -1,4 +1,5 @@
 using System.CommandLine;
+using StartSet.Engine.Native;
 using System.Text;
 using StartSet.Core.Constants;
 using StartSet.Core.Enums;
@@ -57,7 +58,7 @@ public static class ListCommand
                 RunOnceTracker? tracker = null;
                 if (showExecuted && payloadType.IsRunOnce())
                 {
-                    tracker = new RunOnceTracker(payloadType.IsUserContext() ? Environment.UserName : null);
+                    tracker = RunOnceTracker.For(payloadType, SessionIdentity.Current());
                 }
 
                 var files = Directory.GetFiles(directory);
