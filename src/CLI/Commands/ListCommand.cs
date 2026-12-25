@@ -74,7 +74,7 @@ public static class ListCommand
 
                     if (tracker != null)
                     {
-                        var checksum = ChecksumService.ComputeChecksum(file);
+                        var checksum = payloadType == PayloadType.BootOnce ? ChecksumService.ComputeChecksum(file) : null;
                         entry.Executed = tracker.HasExecuted(file, checksum);
                     }
 

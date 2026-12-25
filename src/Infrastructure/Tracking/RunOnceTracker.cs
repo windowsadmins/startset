@@ -127,9 +127,31 @@ public class RunOnceTracker
     }
 
     /// <summary>
+    /// Whether <paramref name="entry"/> still has to run a script that is on record.
+    /// </summary>
+    public bool OverrideIsPending(string scriptPath, OverrideEntry entry)
+    {
+        lock (_lock)
+        {
+            var key = GetKey(scriptPath);
+            if (!_data.Entries.TryGetValue(key, out var record))
+            {
+                record = _earlier
+                    .Select(e => e.Tracker._data.Entries.GetValueOrDefault(key))
+                    .FirstOrDefault(old => old is not null);
+            }
+
+            return record is null ||
+                (record.Override != entry.Text && (entry.Since is null || record.ExecutedAt < entry.Since));
+        }
+    }
+
+    /// <summary>
     /// Records a script execution.
     /// </summary>
-    public void RecordExecution(ExecutionResult result)
+    /// <param name="result">The run.</param>
+    /// <param name="appliedOverride">The override this run satisfies, so it does not apply again.</param>
+    public void RecordExecution(ExecutionResult result, string? appliedOverride = null)
     {
         lock (_lock)
         {
@@ -144,7 +166,8 @@ public class RunOnceTracker
                 ExitCode = result.ExitCode ?? -1,
                 Success = result.IsSuccess,
                 Username = Environment.UserName,
-                Notes = result.ErrorMessage
+                Notes = result.ErrorMessage,
+                Override = appliedOverride
             };
 
             _data.LastModified = DateTimeOffset.UtcNow;
@@ -187,10 +210,33 @@ public class RunOnceTracker
         {
             var key = GetKey(scriptPath);
             var cleared = false;
+            RunOnceEntry? shared = null;
             foreach (var (tracker, payloadType) in _earlier)
             {
-                if (tracker._data.Entries.TryGetValue(key, out var old) && (payloadType is null || old.PayloadType == payloadType))
+                if (!tracker._data.Entries.TryGetValue(key, out var old))
+                    continue;
+                if (payloadType is null)
                     cleared |= tracker.ClearExecution(scriptPath);
+                else if (old.PayloadType == payloadType && old.Success)
+                    shared = old;
+            }
+
+            // A record kept for the whole machine still stands for every other account,
+            // so this one is marked as not run rather than the shared record removed.
+            if (shared is not null && (!_data.Entries.TryGetValue(key, out var own) || own.Success))
+            {
+                _data.Entries[key] = new RunOnceEntry
+                {
+                    ScriptPath = shared.ScriptPath,
+                    Checksum = shared.Checksum,
+                    ExecutedAt = shared.ExecutedAt,
+                    PayloadType = shared.PayloadType,
+                    Success = false,
+                    Notes = "Cleared"
+                };
+                _data.LastModified = DateTimeOffset.UtcNow;
+                SaveData();
+                return true;
             }
 
             if (_data.Entries.Remove(key))

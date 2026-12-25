@@ -62,7 +62,7 @@ Writes ChecksumValidation (REG_DWORD 1 or 0).</string>
 
 Writes ParallelExecution (REG_DWORD 1 or 0).</string>
       <string id="Overrides">Run-once overrides</string>
-      <string id="Overrides_Help">Run-once payloads to run again, one file name per line. A listed payload runs even if it has run before.
+      <string id="Overrides_Help">Run-once payloads to run once more, one per line. A name on its own means login-once or boot-once; write login-privileged-once\name.ps1 for that folder. A listed payload that has run runs once more, not every time. Add a time, as name.ps1|2026-01-31T08:00:00Z, to run it again only where it last ran before then.
 
 Default: empty.
 

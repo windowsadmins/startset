@@ -69,6 +69,77 @@ public static class SessionIdentity
         return isCurrent ? current : new UserIdentity(null, [name]);
     }
 
+    /// <summary>
+    /// Every account <paramref name="requested"/> can mean, for clearing records: a short
+    /// name, DOMAIN\name, UPN or SID. Empty when nothing on this machine matches.
+    /// </summary>
+    public static IReadOnlyList<UserIdentity> ForAccount(string requested)
+    {
+        var current = ForCommandLine(requested);
+        if (current.Sid is not null)
+            return [current];
+
+        var accounts = LocalProfiles().ToList();
+        try
+        {
+            var sid = new NTAccount(requested.Trim()).Translate(typeof(SecurityIdentifier)).Value;
+            accounts.Add(new UserIdentity(sid, [requested.Trim()]));
+        }
+        catch (Exception ex) when (ex is IdentityNotMappedException or SystemException)
+        {
+            // Not a name Windows can look up; the profiles may still know it.
+        }
+
+        return Matching(requested, accounts)
+            .Select(a => new UserIdentity(a.Sid, a.Names.Append(requested.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList()))
+            .ToList();
+    }
+
+    /// <summary>The accounts among <paramref name="accounts"/> that <paramref name="requested"/> can mean.</summary>
+    internal static IReadOnlyList<UserIdentity> Matching(string requested, IEnumerable<UserIdentity> accounts)
+    {
+        var wanted = requested.Trim();
+        var isSid = wanted.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase);
+        var found = accounts.Where(a => isSid
+                ? string.Equals(a.Sid, wanted, StringComparison.OrdinalIgnoreCase)
+                : a.Names.Any(n => string.Equals(n, wanted, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(n[(n.LastIndexOf('\\') + 1)..], wanted, StringComparison.OrdinalIgnoreCase)))
+            .DistinctBy(a => a.Sid, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return found.Count == 0 && isSid ? [new UserIdentity(wanted, [])] : found;
+    }
+
+    /// <summary>Accounts that have a profile here, under each name the machine holds for them.</summary>
+    private static IEnumerable<UserIdentity> LocalProfiles()
+    {
+        using var profiles = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList");
+        foreach (var sid in profiles?.GetSubKeyNames() ?? [])
+        {
+            if (!sid.StartsWith("S-1-5-21-", StringComparison.Ordinal) && !sid.StartsWith("S-1-12-1-", StringComparison.Ordinal))
+                continue;
+
+            var names = new List<string>();
+            try
+            {
+                names.Add(new SecurityIdentifier(sid).Translate(typeof(NTAccount)).Value);
+            }
+            catch (Exception ex) when (ex is IdentityNotMappedException or SystemException)
+            {
+                // An account Windows cannot name right now.
+            }
+
+            if (CachedUpn(sid) is { } upn)
+                names.Add(upn);
+
+            using var profile = profiles!.OpenSubKey(sid);
+            if (profile?.GetValue("ProfileImagePath") is string path && Path.GetFileName(path) is { Length: > 0 } folder)
+                names.Add(folder);
+
+            yield return new UserIdentity(sid, names);
+        }
+    }
+
     private static (string? Sid, string? Upn) Read(SafeAccessTokenHandle token)
     {
         try

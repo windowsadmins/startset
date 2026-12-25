@@ -108,7 +108,9 @@ public class ExecutionEngine
         var identity = names.Length == 0 && user?.Sid is null ? null : new UserIdentity(user?.Sid, names);
 
         // Check if user is in ignored list (for user-context payload types)
-        if (!string.IsNullOrEmpty(username) && IsUserIgnored(prefs, names))
+        // ignored_users is about sign-ins; an on-demand run was asked for.
+        var onDemandOnly = payloadTypes.All(t => t is PayloadType.OnDemand or PayloadType.OnDemandPrivileged);
+        if (!onDemandOnly && !string.IsNullOrEmpty(username) && IsUserIgnored(prefs, names))
         {
             StartSetLogger.Information("User {Username} is in ignored_users list, skipping execution", username);
             return results;
@@ -222,24 +224,32 @@ public class ExecutionEngine
             ? RunOnceTracker.For(payloadType, user, _runOnceDirectory)
             : null;
 
-        // Filter already-executed scripts (respecting overrides)
-        foreach (var script in scripts)
+        // Filter already-executed scripts (respecting overrides). As in outset, a script
+        // on record stays done however its content changes; only an override runs it
+        // again. boot-once records are no longer written: one left by an earlier version
+        // still holds for the file it was made for.
+        var appliedOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (runOnceTracker != null)
         {
-            if (payloadType.IsRunOnce() && runOnceTracker != null)
+            foreach (var script in scripts)
             {
-                // Check if script is overridden (force re-run)
-                if (IsScriptOverridden(script.FilePath, prefs))
+                var entry = OverrideEntry.For(prefs.Overrides, payloadType, script.FileName);
+                if (entry is not null)
+                    appliedOverrides[script.FilePath] = entry.Text;
+
+                var checksum = payloadType == PayloadType.BootOnce ? script.Checksum : null;
+                if (!runOnceTracker.HasExecuted(script.FilePath, checksum))
+                    continue;
+
+                if (entry is not null && runOnceTracker.OverrideIsPending(script.FilePath, entry))
                 {
                     StartSetLogger.Information("Script {Script} is in overrides list, will re-run", script.FileName);
-                    continue; // Don't skip, even if previously executed
+                    continue;
                 }
 
-                if (runOnceTracker.HasExecuted(script.FilePath, script.Checksum))
-                {
-                    script.AlreadyExecuted = true;
-                    script.ShouldSkip = true;
-                    script.SkipReason = "Already executed (run-once)";
-                }
+                script.AlreadyExecuted = true;
+                script.ShouldSkip = true;
+                script.SkipReason = "Already executed (run-once)";
             }
         }
 
@@ -351,22 +361,24 @@ public class ExecutionEngine
                 }
 
                 // Track run-once execution
-                if (payloadType.IsRunOnce() && runOnceTracker != null && result.IsSuccess)
+                if (payloadType != PayloadType.BootOnce && runOnceTracker != null && result.IsSuccess)
                 {
-                    runOnceTracker.RecordExecution(result);
+                    runOnceTracker.RecordExecution(result, appliedOverrides.GetValueOrDefault(script.FilePath));
                 }
 
-                // Delete boot-once scripts after execution
-                if (payloadType.DeleteAfterExecution() && result.IsSuccess)
+                // boot-once and on-demand scripts go once they have run, pass or fail.
+                // One that never started, or was cut off by the service stopping, stays.
+                if (payloadType.DeleteAfterExecution() && !cancellationToken.IsCancellationRequested &&
+                    result.Status is ExecutionStatus.Success or ExecutionStatus.Failed or ExecutionStatus.Timeout)
                 {
                     try
                     {
                         File.Delete(script.FilePath);
-                        StartSetLogger.Information("Deleted boot-once script: {Script}", script.FileName);
+                        StartSetLogger.Information("Deleted {Type} script: {Script}", payloadType, script.FileName);
                     }
                     catch (Exception ex)
                     {
-                        StartSetLogger.Warning("Failed to delete boot-once script {Script}: {Error}", script.FileName, ex.Message);
+                        StartSetLogger.Warning("Failed to delete {Type} script {Script}: {Error}", payloadType, script.FileName, ex.Message);
                     }
                 }
             }
@@ -655,17 +667,4 @@ public class ExecutionEngine
     }
 
     private static bool IsQualified(string name) => name.Contains('@') || name.Contains('\\');
-
-    /// <summary>
-    /// Checks if a script is in the overrides list (should re-run even if executed before).
-    /// </summary>
-    private static bool IsScriptOverridden(string scriptPath, StartSetPreferences prefs)
-    {
-        if (prefs.Overrides.Count == 0)
-            return false;
-
-        var fileName = Path.GetFileName(scriptPath).ToLowerInvariant();
-        return prefs.Overrides.Any(o =>
-            string.Equals(Path.GetFileName(o).ToLowerInvariant(), fileName, StringComparison.OrdinalIgnoreCase));
-    }
 }

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Hosting;
 using StartSet.Core.Enums;
 using StartSet.Engine;
+using StartSet.Engine.Native;
 using StartSet.Infrastructure.Configuration;
 using StartSet.Infrastructure.Logging;
 
@@ -18,6 +19,9 @@ public class BootWorker : BackgroundService
         _preferencesService = preferencesService;
     }
 
+    /// <summary>Whether login-window scripts run when the service starts.</summary>
+    internal static bool LoginWindowAtStart(bool signedIn) => !signedIn;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         StartSetLogger.Information("BootWorker starting - executing boot scripts");
@@ -25,6 +29,10 @@ public class BootWorker : BackgroundService
         using var session = new SessionLogger();
         session.StartSession("boot");
         StartSetLogger.SetSessionLogger(session);
+
+        // Read before the boot scripts run: a restart under a signed-in user is not a
+        // login window, but someone signing in while boot scripts run does not undo one.
+        var runLoginWindow = LoginWindowAtStart(ShellReadiness.SomeoneAtConsole());
 
         try
         {
@@ -49,7 +57,7 @@ public class BootWorker : BackgroundService
                 succeeded, failed, skipped);
 
             // Execute login-window scripts if any
-            var loginWindowResults = await engine.ExecuteAsync(
+            var loginWindowResults = !runLoginWindow ? [] : await engine.ExecuteAsync(
                 [PayloadType.LoginWindow],
                 username: null,
                 waitForNetwork: false,

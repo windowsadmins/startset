@@ -56,6 +56,10 @@ public class RunOnceEntry
     /// </summary>
     [JsonPropertyName("notes")]
     public string? Notes { get; set; }
+
+    /// <summary>The override line this run satisfied, if any.</summary>
+    [JsonPropertyName("override")]
+    public string? Override { get; set; }
 }
 
 /// <summary>

@@ -5,7 +5,7 @@ namespace StartSet.Core.Enums;
 /// </summary>
 public enum PayloadType
 {
-    /// <summary>Scripts run once at boot (admin context), deleted after execution.</summary>
+    /// <summary>Scripts run at boot (admin context) and then deleted.</summary>
     BootOnce,
     
     /// <summary>Scripts run every boot (admin context).</summary>
@@ -92,7 +92,8 @@ public static class PayloadTypeExtensions
     };
 
     /// <summary>
-    /// Returns true if boot-once scripts should be deleted after execution.
+    /// Returns true if a script is deleted once it has run, whether or not it succeeded.
     /// </summary>
-    public static bool DeleteAfterExecution(this PayloadType payloadType) => payloadType == PayloadType.BootOnce;
+    public static bool DeleteAfterExecution(this PayloadType payloadType) =>
+        payloadType is PayloadType.BootOnce or PayloadType.OnDemand or PayloadType.OnDemandPrivileged;
 }

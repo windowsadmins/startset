@@ -7,6 +7,7 @@ using StartSet.Engine.Native;
 using StartSet.Infrastructure.Configuration;
 using StartSet.Infrastructure.Logging;
 using StartSet.Infrastructure.Security;
+using StartSet.Infrastructure.Tracking;
 
 namespace StartSet.Service.Workers;
 
@@ -21,7 +22,11 @@ namespace StartSet.Service.Workers;
 public class TriggerWatcherWorker : BackgroundService
 {
     private readonly PreferencesService _preferencesService;
+    private static readonly TimeSpan SignInPoll = TimeSpan.FromSeconds(10);
+
     private readonly List<FileSystemWatcher> _watchers = [];
+    private readonly HashSet<string> _held = new(StringComparer.OrdinalIgnoreCase);
+    private CancellationToken _stopping;
 
     public TriggerWatcherWorker(PreferencesService preferencesService)
     {
@@ -31,6 +36,7 @@ public class TriggerWatcherWorker : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         StartSetLogger.Information("TriggerWatcherWorker starting");
+        _stopping = stoppingToken;
 
         // Ensure script root exists
         ExecutionEngine.EnsureDirectories();
@@ -105,7 +111,7 @@ public class TriggerWatcherWorker : BackgroundService
             return;
         }
 
-        if (!Admit(e.FullPath))
+        if (!Admit(e.FullPath) || !await HoldUntilSignInAsync(e.FullPath, payloadTypes))
             return;
 
         // Runs no payloads; it removes the trigger files, its own included.
@@ -157,8 +163,41 @@ public class TriggerWatcherWorker : BackgroundService
     }
 
     /// <summary>
-    /// Runs triggered payloads, keeping run-once records for whoever is at the console.
-    /// A trigger names no user, so ignored_users does not apply.
+    /// Waits, with the trigger file left in place, until the run it asks for may go ahead.
+    /// False when the file went away, the service is stopping, or it is already waited on.
+    /// </summary>
+    private async Task<bool> HoldUntilSignInAsync(string path, PayloadType[] payloadTypes)
+    {
+        if (ReadyToRun(payloadTypes, ShellReadiness.SomeoneAtConsole()))
+            return true;
+
+        lock (_held)
+        {
+            if (!_held.Add(path))
+                return false;
+        }
+
+        StartSetLogger.Information("Nobody is signed in at the console; {File} is kept until someone is", Path.GetFileName(path));
+        try
+        {
+            while (File.Exists(path) && !ShellReadiness.SomeoneAtConsole())
+                await Task.Delay(SignInPoll, _stopping);
+            return File.Exists(path);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        finally
+        {
+            lock (_held)
+                _held.Remove(path);
+        }
+    }
+
+    /// <summary>
+    /// Runs triggered payloads for whoever is at the console: their run-once records, and
+    /// for the login kinds the ignored_users list.
     /// </summary>
     private Task<List<ExecutionResult>> RunTriggeredAsync(PayloadType[] payloadTypes, CancellationToken cancellationToken = default)
     {
@@ -169,8 +208,19 @@ public class TriggerWatcherWorker : BackgroundService
             payloadTypes = payloadTypes.Where(t => t != PayloadType.LoginPrivilegedOnce).ToArray();
 
         var engine = new ExecutionEngine(_preferencesService);
-        return engine.ExecuteAsync(payloadTypes, cancellationToken: cancellationToken, user: user);
+        return engine.ExecuteAsync(payloadTypes, username: IgnoredCheckName(payloadTypes, user),
+            cancellationToken: cancellationToken, user: user);
     }
+
+    /// <summary>The name a triggered run checks against ignored_users.</summary>
+    internal static string? IgnoredCheckName(PayloadType[] payloadTypes, UserIdentity? user) =>
+        payloadTypes.Contains(PayloadType.OnDemand) || payloadTypes.Contains(PayloadType.OnDemandPrivileged)
+            ? null
+            : user?.Names.FirstOrDefault();
+
+    /// <summary>Whether a triggered run can go ahead now: on-demand-privileged needs someone signed in.</summary>
+    internal static bool ReadyToRun(PayloadType[] payloadTypes, bool signedIn) =>
+        signedIn || !payloadTypes.Contains(PayloadType.OnDemandPrivileged);
 
     private async Task ProcessExistingTriggerFilesAsync(CancellationToken stoppingToken)
     {
@@ -194,6 +244,14 @@ public class TriggerWatcherWorker : BackgroundService
             if (File.Exists(path) && Admit(path))
             {
                 StartSetLogger.Information("Processing existing trigger file: {File}", path);
+
+                // Waiting for a sign-in must not hold up the other triggers.
+                if (!ReadyToRun(payloadTypes, ShellReadiness.SomeoneAtConsole()))
+                {
+                    OnTriggerFileCreated(this, new FileSystemEventArgs(WatcherChangeTypes.Created,
+                        Path.GetDirectoryName(path)!, Path.GetFileName(path)));
+                    continue;
+                }
 
                 if (name == Paths.TriggerCleanup)
                 {
