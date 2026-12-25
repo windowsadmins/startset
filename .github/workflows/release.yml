@@ -5,7 +5,7 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   DOTNET_VERSION: '10.0.x'
@@ -15,12 +15,14 @@ env:
   MINIMUM_FILE_VERSION: '2026.9.11.725'
 
 jobs:
-  release:
+  build:
     runs-on: windows-latest
     timeout-minutes: 120
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
@@ -62,6 +64,33 @@ jobs:
             }
           }
 
+      - name: Download cimipkg
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Pinned release and the SHA-256 of its x64 zip; change both together. Move to the
+          # first cimian-pkg release after this one in January 2027: this one does not stamp
+          # the Arm64 platform on arm64 MSIs.
+          CIMIPKG_TAG: v2026.10.16.0732
+          CIMIPKG_SHA256: 846be2d817c77cc2e95ba9ad0385415416f3244180e7bb83523108ae331a40ce
+        run: |
+          New-Item -ItemType Directory -Path tools -Force | Out-Null
+          gh release download $env:CIMIPKG_TAG --repo windowsadmins/cimian-pkg --pattern cimipkg-win-x64.zip --dir tools
+          if ($LASTEXITCODE -ne 0) { throw "cimipkg download failed" }
+          $hash = (Get-FileHash tools/cimipkg-win-x64.zip -Algorithm SHA256).Hash
+          if ($hash -ne $env:CIMIPKG_SHA256) { throw "cimipkg checksum mismatch: $hash" }
+          Expand-Archive -Path tools/cimipkg-win-x64.zip -DestinationPath tools -Force
+          if (-not (Test-Path tools/cimipkg.exe)) { throw "cimipkg.exe is not in the zip" }
+
+      - name: Build MSI packages
+        shell: pwsh
+        run: |
+          $env:PATH = "$(Resolve-Path tools);$env:PATH"
+          .\build.ps1 -NoSign -MsiOnly -BuildVersion '${{ steps.version.outputs.version }}'
+          foreach ($arch in @("x64", "arm64")) {
+            if (-not (Test-Path "release/StartSet-${{ steps.version.outputs.version }}-$arch.msi")) { throw "No $arch MSI" }
+          }
+
       - name: Collect release artifacts
         shell: pwsh
         run: |
@@ -94,10 +123,37 @@ jobs:
             "startset-$arch.zip: $count files"
           }
 
+      - name: Upload release files
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-files
+          path: release-out/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Download release files
+        uses: actions/download-artifact@v8
+        with:
+          name: release-files
+          path: release-out
+
       - name: Create GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           $tag = '${{ github.ref_name }}'
           $title = "StartSet $tag"
