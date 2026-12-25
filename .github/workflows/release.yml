@@ -62,6 +62,25 @@ jobs:
             }
           }
 
+      - name: Download cimipkg
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Path tools -Force | Out-Null
+          gh release download --repo windowsadmins/cimian-pkg --pattern "cimipkg-win-x64.zip" --dir tools
+          Expand-Archive -Path tools/cimipkg-win-x64.zip -DestinationPath tools -Force
+          if (-not (Test-Path tools/cimipkg.exe)) { throw "cimipkg download failed" }
+
+      - name: Build MSI packages
+        shell: pwsh
+        run: |
+          $env:PATH = "$(Resolve-Path tools);$env:PATH"
+          .\build.ps1 -NoSign -MsiOnly -BuildVersion '${{ steps.version.outputs.version }}'
+          foreach ($arch in @("x64", "arm64")) {
+            if (-not (Test-Path "release/StartSet-${{ steps.version.outputs.version }}-$arch.msi")) { throw "No $arch MSI" }
+          }
+
       - name: Collect release artifacts
         shell: pwsh
         run: |
