@@ -50,22 +50,4 @@ public static class TriggerFiles
         return TrustResult.Untrusted(
             $"{Path.GetFileName(path)} runs payloads as SYSTEM and is honoured only in {Paths.ScriptRoot}, which only administrators can write; {Paths.TriggerDirectory} is open to every user");
     }
-
-    /// <summary>
-    /// Deletes every copy of the trigger and reports whether any was one the service may act
-    /// on. Rejected copies are reported through <paramref name="rejected"/>.
-    /// </summary>
-    public static bool Consume(string triggerPath, Action<string>? rejected = null)
-    {
-        var accepted = false;
-        foreach (var location in LocationsOf(triggerPath))
-        {
-            if (!File.Exists(location)) continue;
-            var decision = Evaluate(location);
-            if (decision.IsTrusted) accepted = true;
-            else rejected?.Invoke(decision.Reason!);
-            try { File.Delete(location); } catch { }
-        }
-        return accepted;
-    }
 }

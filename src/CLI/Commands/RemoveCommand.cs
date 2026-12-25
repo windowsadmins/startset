@@ -1,4 +1,5 @@
 using System.CommandLine;
+using StartSet.Engine.Native;
 using StartSet.Core.Constants;
 using StartSet.Core.Enums;
 using StartSet.Infrastructure.Configuration;
@@ -70,7 +71,7 @@ public static class RemoveCommand
                     }
 
                     // Clear for current user
-                    var userTracker = new RunOnceTracker(Environment.UserName);
+                    var userTracker = RunOnceTracker.For(payloadType.Value, SessionIdentity.Current());
                     if (userTracker.ClearExecution(targetPath))
                     {
                         Console.WriteLine($"Cleared run-once tracking for user: {Environment.UserName}");

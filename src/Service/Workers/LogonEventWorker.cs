@@ -2,11 +2,12 @@ using System.Diagnostics.Eventing.Reader;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Hosting;
 using StartSet.Core.Enums;
+using StartSet.Core.Models;
+using StartSet.Infrastructure.Tracking;
 using StartSet.Engine;
 using StartSet.Infrastructure.Configuration;
 using StartSet.Engine.Native;
 using StartSet.Infrastructure.Logging;
-using StartSet.Infrastructure.Security;
 
 namespace StartSet.Service.Workers;
 
@@ -208,36 +209,8 @@ public class LogonEventWorker : BackgroundService
                 // Execute login scripts
                 var engine = new ExecutionEngine(_preferencesService);
 
-                // Run user-context login scripts
-                var results = await engine.ExecuteAsync(
-                    [PayloadType.LoginOnce, PayloadType.LoginEvery],
-                    username: username,
-                    waitForNetwork: false,
-                    sessionId: sessionId,
-                    sessionUserName: sessionUser);
-
-                // Always run login-privileged-every scripts (elevated, every login)
-                var privEveryResults = await engine.ExecuteAsync(
-                    [PayloadType.LoginPrivilegedEvery],
-                    username: username,
-                    waitForNetwork: false,
-                    sessionUserName: sessionUser);
-                results = results.Concat(privEveryResults).ToList();
-
-                // Check for login-privileged trigger (gates once scripts only). It runs
-                // payloads as SYSTEM, so a copy a standard user created is deleted unused.
-                if (TriggerFiles.Consume(
-                        StartSet.Core.Constants.Paths.TriggerLoginPrivileged,
-                        reason => StartSetLogger.Warning("Ignoring trigger: {Reason}", reason)))
-                {
-                    var privOnceResults = await engine.ExecuteAsync(
-                        [PayloadType.LoginPrivilegedOnce],
-                        username: username,
-                        waitForNetwork: false,
-                        sessionUserName: sessionUser);
-
-                    results = results.Concat(privOnceResults).ToList();
-                }
+                var results = await RunLoginBatchAsync(engine, username, sessionId, sessionUser,
+                    SessionIdentity.OfSession(sessionId, logonUserSid, username, sessionUser));
 
                 session.EndSession(
                     results.Any(r => r.Status == ExecutionStatus.Failed) ? "completed_with_errors" : "completed",
@@ -259,6 +232,31 @@ public class LogonEventWorker : BackgroundService
         {
             StartSetLogger.Error(ex, "Error running login payloads");
         }
+    }
+
+    /// <summary>The payloads one desktop sign-in runs.</summary>
+    internal static async Task<List<ExecutionResult>> RunLoginBatchAsync(
+        ExecutionEngine engine, string? username, int sessionId, string? sessionUser, UserIdentity? user = null)
+    {
+        // Run user-context login scripts
+        var results = await engine.ExecuteAsync(
+            [PayloadType.LoginOnce, PayloadType.LoginEvery],
+            username: username,
+            waitForNetwork: false,
+            sessionId: sessionId,
+            sessionUserName: sessionUser,
+            user: user);
+
+        // Then the elevated ones, the once-per-user set among them.
+        var privileged = await engine.ExecuteAsync(
+            [PayloadType.LoginPrivilegedOnce, PayloadType.LoginPrivilegedEvery],
+            username: username,
+            waitForNetwork: false,
+            sessionUserName: sessionUser,
+            user: user);
+        results.AddRange(privileged);
+
+        return results;
     }
 
     private int _observedLogon;
