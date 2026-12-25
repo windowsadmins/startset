@@ -136,7 +136,7 @@ public static class UserSessionLauncher
         }
     }
 
-    private static LaunchResult Launch(
+    internal static LaunchResult Launch(
         SafeAccessTokenHandle token,
         IntPtr envBlock,
         string fileName,
@@ -225,7 +225,19 @@ public static class UserSessionLauncher
 
             if (timedOut)
             {
-                try { TerminateProcess(pi.hProcess, 1); } catch { }
+                // The whole tree, as for a SYSTEM payload: whatever the script was
+                // waiting on would otherwise keep running in the user's session. Our
+                // open process handle keeps the id from being reused meanwhile.
+                try
+                {
+                    using var process = System.Diagnostics.Process.GetProcessById(pi.dwProcessId);
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (Exception ex)
+                {
+                    StartSetLogger.Warning("Could not end the process tree of a timed-out script: {Error}", ex.Message);
+                    TerminateProcess(pi.hProcess, 1);
+                }
             }
 
             // The script has exited. Its OUTPUT may not have finished, and waiting

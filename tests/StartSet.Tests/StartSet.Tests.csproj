@@ -19,9 +19,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\CLI\StartSet.CLI.csproj" />
     <ProjectReference Include="..\..\src\Core\StartSet.Core.csproj" />
     <ProjectReference Include="..\..\src\Engine\StartSet.Engine.csproj" />
     <ProjectReference Include="..\..\src\Infrastructure\StartSet.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Service\StartSet.Service.csproj" />
   </ItemGroup>
 
   <ItemGroup>

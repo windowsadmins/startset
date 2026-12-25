@@ -97,7 +97,7 @@ public class TriggerWatcherWorker : BackgroundService
         await Task.Delay(100);
 
         var payloadTypes = GetPayloadTypesForTrigger(e.FullPath);
-        if (payloadTypes.Length == 0)
+        if (payloadTypes is null)
         {
             StartSetLogger.Warning("Unknown trigger file: {File}", e.Name ?? "Unknown");
             return;
@@ -105,6 +105,13 @@ public class TriggerWatcherWorker : BackgroundService
 
         if (!Admit(e.FullPath))
             return;
+
+        // Runs no payloads; it removes the trigger files, its own included.
+        if (Path.GetFileName(e.FullPath) == Path.GetFileName(Paths.TriggerCleanup))
+        {
+            ExecutionEngine.CleanupTriggerFiles();
+            return;
+        }
 
         // Pick up any policy or settings change made since the last run.
         _preferencesService.Reload();
@@ -205,13 +212,14 @@ public class TriggerWatcherWorker : BackgroundService
     /// LoginOnce still honours its run-once record, so this replays only what has
     /// not already run for that user.
     /// </summary>
-    private static PayloadType[] GetPayloadTypesForTrigger(string triggerPath) => Path.GetFileName(triggerPath) switch
+    internal static PayloadType[]? GetPayloadTypesForTrigger(string triggerPath) => Path.GetFileName(triggerPath) switch
     {
         var n when n == Path.GetFileName(Paths.TriggerOnDemand) => [PayloadType.OnDemand],
         var n when n == Path.GetFileName(Paths.TriggerOnDemandPrivileged) => [PayloadType.OnDemandPrivileged],
         var n when n == Path.GetFileName(Paths.TriggerLogin) => [PayloadType.LoginOnce, PayloadType.LoginEvery],
         var n when n == Path.GetFileName(Paths.TriggerLoginPrivileged) => [PayloadType.LoginPrivilegedOnce, PayloadType.LoginPrivilegedEvery],
-        _ => []
+        var n when n == Path.GetFileName(Paths.TriggerCleanup) => [],
+        _ => null
     };
 
     public override void Dispose()

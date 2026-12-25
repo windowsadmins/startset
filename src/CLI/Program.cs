@@ -64,7 +64,7 @@ public class Program
             var rootCommand = BuildRootCommand(preferencesService);
 
             // Execute command
-            var exitCode = await rootCommand.InvokeAsync(args);
+            var exitCode = await InvokeAsync(rootCommand, args);
 
             // End session with summary
             sessionLogger.EndSession(
@@ -87,6 +87,17 @@ public class Program
         }
     }
 
+    /// <summary>Runs the command line and returns the exit code of the process.</summary>
+    /// <remarks>
+    /// Command handlers report failure through Environment.ExitCode, which the value
+    /// returned from Main would otherwise replace with the parser's zero.
+    /// </remarks>
+    internal static async Task<int> InvokeAsync(RootCommand rootCommand, string[] args)
+    {
+        var exitCode = await rootCommand.InvokeAsync(args);
+        return exitCode != 0 ? exitCode : Environment.ExitCode;
+    }
+
     /// <summary>The settings this run's global flags set, by setting name.</summary>
     internal static Dictionary<string, object?> CommandLineOverrides(string[] args)
     {
@@ -98,7 +109,7 @@ public class Program
         return overrides;
     }
 
-    private static RootCommand BuildRootCommand(PreferencesService preferencesService)
+    internal static RootCommand BuildRootCommand(PreferencesService preferencesService)
     {
         var rootCommand = new RootCommand("StartSet - Windows script automation at boot, login, and on-demand")
         {
