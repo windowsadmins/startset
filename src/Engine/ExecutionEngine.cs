@@ -85,19 +85,21 @@ public class ExecutionEngine
     /// <param name="waitForNetwork">Whether to wait for network connectivity</param>
     /// <param name="cancellationToken">Cancellation token</param>
     /// <param name="sessionId">Desktop session that triggered this batch; null selects the console.</param>
+    /// <param name="sessionUserName">The name the desktop session reports for the same user, when it can differ from <paramref name="username"/>.</param>
     /// <returns>List of execution results</returns>
     public async Task<List<ExecutionResult>> ExecuteAsync(
         PayloadType[] payloadTypes,
         string? username = null,
         bool? waitForNetwork = null,
         CancellationToken cancellationToken = default,
-        int? sessionId = null)
+        int? sessionId = null,
+        string? sessionUserName = null)
     {
         var results = new List<ExecutionResult>();
         var prefs = _preferencesService.Preferences;
 
         // Check if user is in ignored list (for user-context payload types)
-        if (!string.IsNullOrEmpty(username) && IsUserIgnored(username, prefs))
+        if (!string.IsNullOrEmpty(username) && IsUserIgnored(prefs, username, sessionUserName))
         {
             StartSetLogger.Information("User {Username} is in ignored_users list, skipping execution", username);
             return results;
@@ -617,16 +619,33 @@ public class ExecutionEngine
     }
 
     /// <summary>
-    /// Checks if a user is in the ignored users list.
+    /// Checks if a user is in the ignored users list, under any of the names the user
+    /// is known by.
     /// </summary>
-    private static bool IsUserIgnored(string username, StartSetPreferences prefs)
+    /// <remarks>
+    /// A logon event names an Entra ID account by its UPN (user@domain) while the session
+    /// reports a short name, so an entry in either form has to match. An entry that is a
+    /// UPN never matches a different UPN.
+    /// </remarks>
+    private static bool IsUserIgnored(StartSetPreferences prefs, params string?[] names)
     {
-        if (prefs.IgnoredUsers.Count == 0)
-            return false;
+        var known = names.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n!.Trim()).ToList();
 
-        return prefs.IgnoredUsers.Any(u =>
-            string.Equals(u, username, StringComparison.OrdinalIgnoreCase));
+        return prefs.IgnoredUsers.Any(entry =>
+        {
+            var user = entry.Trim();
+            if (known.Contains(user, StringComparer.OrdinalIgnoreCase))
+                return true;
+
+            if (user.Contains('@') && known.Any(n => n.Contains('@')))
+                return false;
+
+            return known.Any(n => (IsQualified(user) != IsQualified(n)) &&
+                string.Equals(LoginGate.AccountName(user), LoginGate.AccountName(n), StringComparison.OrdinalIgnoreCase));
+        });
     }
+
+    private static bool IsQualified(string name) => name.Contains('@') || name.Contains('\\');
 
     /// <summary>
     /// Checks if a script is in the overrides list (should re-run even if executed before).

@@ -213,13 +213,15 @@ public class LogonEventWorker : BackgroundService
                     [PayloadType.LoginOnce, PayloadType.LoginEvery],
                     username: username,
                     waitForNetwork: false,
-                    sessionId: sessionId);
+                    sessionId: sessionId,
+                    sessionUserName: sessionUser);
 
                 // Always run login-privileged-every scripts (elevated, every login)
                 var privEveryResults = await engine.ExecuteAsync(
                     [PayloadType.LoginPrivilegedEvery],
                     username: username,
-                    waitForNetwork: false);
+                    waitForNetwork: false,
+                    sessionUserName: sessionUser);
                 results = results.Concat(privEveryResults).ToList();
 
                 // Check for login-privileged trigger (gates once scripts only). It runs
@@ -231,7 +233,8 @@ public class LogonEventWorker : BackgroundService
                     var privOnceResults = await engine.ExecuteAsync(
                         [PayloadType.LoginPrivilegedOnce],
                         username: username,
-                        waitForNetwork: false);
+                        waitForNetwork: false,
+                        sessionUserName: sessionUser);
 
                     results = results.Concat(privOnceResults).ToList();
                 }

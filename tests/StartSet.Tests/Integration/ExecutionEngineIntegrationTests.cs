@@ -50,6 +50,51 @@ public class ExecutionEngineIntegrationTests : IDisposable
         return service;
     }
 
+    // ──────────────── Ignored users ────────────────
+
+    [Theory]
+    [InlineData("jsmith", "jsmith@example.com")]
+    [InlineData("jsmith@example.com", "jsmith")]
+    [InlineData("jsmith", "AzureAD\\jsmith")]
+    public async Task ExecuteAsync_IgnoredUser_MatchesShortNameAndUpn(string ignored, string username)
+    {
+        var service = CreatePreferencesService(ignoredUsers: [ignored]);
+        _temp.CreateFile(Path.Combine("boot-every", "Marker.ps1"), "exit 0");
+        var engine = new ExecutionEngine(service, _temp.Path, TestSettings.TrustAll);
+
+        var results = await engine.ExecuteAsync([PayloadType.BootEvery], username, waitForNetwork: false);
+
+        results.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_IgnoredUser_MatchesTheNameTheSessionReports()
+    {
+        // The session's short name need not be the part of the UPN before the @.
+        var service = CreatePreferencesService(ignoredUsers: ["JaneSmith"]);
+        _temp.CreateFile(Path.Combine("boot-every", "Marker.ps1"), "exit 0");
+        var engine = new ExecutionEngine(service, _temp.Path, TestSettings.TrustAll);
+
+        var results = await engine.ExecuteAsync(
+            [PayloadType.BootEvery], "jsmith@example.com", waitForNetwork: false, sessionUserName: "JaneSmith");
+
+        results.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("jsmith@example.com", "jsmith@example.org")]
+    [InlineData("jsmith", "asmith@example.com")]
+    public async Task ExecuteAsync_IgnoredUser_DoesNotMatchAnotherAccount(string ignored, string username)
+    {
+        var service = CreatePreferencesService(ignoredUsers: [ignored]);
+        _temp.CreateFile(Path.Combine("boot-every", "Marker.ps1"), "exit 0");
+        var engine = new ExecutionEngine(service, _temp.Path, TestSettings.TrustAll);
+
+        var results = await engine.ExecuteAsync([PayloadType.BootEvery], username, waitForNetwork: false);
+
+        results.Should().HaveCount(1);
+    }
+
     // ──────────────── Script Discovery ────────────────
 
     [Fact]
