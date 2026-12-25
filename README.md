@@ -157,6 +157,8 @@ Every setting except `ManifestSigningKey`, which only policy can set, can be set
 | `Overrides` | `overrides` | empty |
 | `ManifestSigningKey` | policy only | unset; see [Script Signing](#script-signing) |
 
+An `ignored_users` entry can be a short name or a UPN. StartSet reads the UPN from what Windows holds on the machine, so where Windows holds none, a UPN entry matches a short name only when that equals the part before the `@`.
+
 `resources/StartSet.admx` with `resources/en-US/StartSet.adml` is an administrative template for every setting above, for Group Policy (copy them to `C:\Windows\PolicyDefinitions` or the central store) or Intune (Imported Administrative templates). Each policy writes the value of the same name under `HKLM\SOFTWARE\Policies\StartSet`, and Managed State Keeper shows that field grayed out, under one line saying gray settings are configured by a policy. The template's Security category also carries `ManifestSigningKey`, which StartSet reads from policy only and does not show on the Prefs tab.
 
 To set a timeout by policy without the template:
@@ -221,7 +223,7 @@ Create one of these files to run payloads now. The service watches `C:\ProgramDa
 - `.startset.ondemand` - Triggers on-demand scripts
 - `.startset.login` - Runs the login scripts now, in the signed-in user's session
 - `.startset.ondemand-privileged` - Triggers privileged on-demand scripts
-- `.startset.login-privileged` - Runs the login-privileged scripts now, as SYSTEM
+- `.startset.login-privileged` - Runs the login-privileged scripts now, as SYSTEM; the once-per-user ones only when someone is signed in at the console
 - `.startset.cleanup` - Triggers cleanup of trigger files
 
 The first two are honoured in either folder. The others run payloads as SYSTEM, so they are honoured only in the data root, which only administrators can write. One left in `triggers` is deleted and logged.
