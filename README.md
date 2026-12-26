@@ -302,6 +302,10 @@ startset/
 └── StartSet.sln                 # Solution file
 ```
 
+## Documentation
+
+The [wiki](https://github.com/windowsadmins/startset/wiki) is published from the [`wiki/`](wiki) folder. Change a page there by pull request; edits made directly on the wiki are overwritten.
+
 ## License
 
 MIT License - See LICENSE file for details.
